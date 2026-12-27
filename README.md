@@ -1,135 +1,125 @@
-# 05 · E-commerce Orders Dashboard
+# E-commerce Orders Dashboard
 
-**Module:** Power BI  **Dataset:** [Olist Brazilian E-commerce](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (CC BY-NC-SA 4.0)
+**Tool:** Power BI  **Dataset:** [Olist Brazilian E-commerce](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (CC BY-NC-SA 4.0)
 
-> **Data lives in [`Ecommerce_Business_SQL/data/`](https://github.com/SwastikaGhosal2040/Ecommerce_Business_SQL/tree/main/data)** (shared with the Ecommerce_Business_SQL project); column profile in [its DATA_PROFILE.md](https://github.com/SwastikaGhosal2040/Ecommerce_Business_SQL/blob/main/DATA_PROFILE.md).
-> ⚠️ The bootcamp brief describes a **2023 Bangalore mobile-accessories company**. Olist is a stand-in with the same kind of order data. The method below works for either.
+A Power BI report on about 100,000 marketplace orders. It covers sales, customers, payments, delivery and sellers, and asks one main question: do late deliveries hurt customer satisfaction?
 
----
+**Short answer: yes, the link is strong.** Late orders average 2.27 stars, against 4.29 for on-time orders.
 
-## 1. Project description
+![Sales overview](screenshots/1_sales_overview.png)
 
-**Business context.** An online marketplace's leadership team wants one interactive report showing sales performance, customer behaviour, payment preferences, delivery performance and seller quality. They suspect late deliveries are hurting customer satisfaction.
+## Files
 
-**Objective.** Model ~100k orders across 8 related tables in Power BI, build DAX KPIs and deliver a 4-page report that management can slice by time, region and category.
+| File | What it is |
+|---|---|
+| [Ecommerce_Dashboard.pbix](Ecommerce_Dashboard.pbix) | The report, with data loaded. Open it in Power BI Desktop |
+| [Business_Recommendations.md](Business_Recommendations.md) | Five recommendations with evidence, owner and KPI |
+| [Testing_Results.md](Testing_Results.md) | 46 checks against the raw data, plus hypothesis tests |
+| [DAX_Measures.dax](DAX_Measures.dax) | Every measure, calculated column and the calendar table |
+| [Power_Query.m](Power_Query.m) | Data cleaning code for every table |
+| [validate_report.py](validate_report.py) | Script that reruns the checks |
+| [model_results.json](model_results.json) | Results queried from the model, used by the script |
+| [screenshots](screenshots) | Images of the report pages |
 
-**Stakeholders.** CEO and category managers, operations / logistics, customer-experience team, seller-success team.
+## 1. Business context
+
+An online marketplace wants one report on sales, customer behaviour, payments, delivery and seller quality.
+
+> The original brief describes a 2023 Bangalore mobile-accessories company. Olist is a stand-in with the same kind of order data, and the method works for either.
+
+**Audience:** CEO and category managers, operations and logistics, customer experience, seller success.
 
 **Key questions**
-1. How are revenue, orders and AOV trending? Is the business growing?
-2. Which categories and states generate the most revenue?
+1. How are revenue, orders and average order value (AOV) trending?
+2. Which categories and states bring in the most revenue?
 3. How do customers pay, and how many come back?
 4. How fast are deliveries, how often are they late, and does lateness hurt reviews?
 5. How concentrated is revenue among sellers?
 
-## 2. Dataset
+## 2. Report pages
 
-| Table | Rows | Key | Role |
-|---|---|---|---|
-| `olist_orders_dataset` | 99,441 | `order_id` | Order header: status + 5 timestamps |
-| `olist_order_items_dataset` | 112,650 | `order_id + order_item_id` | **Main fact**: `price`, `freight_value`, `product_id`, `seller_id` |
-| `olist_order_payments_dataset` | 103,886 | `order_id + payment_sequential` | Payment type, installments, value |
-| `olist_order_reviews_dataset` | 99,225 | `review_id` | `review_score` 1–5 |
-| `olist_customers_dataset` | 99,441 | `customer_id` | City/state; `customer_unique_id` = the real person |
-| `olist_products_dataset` | 32,951 | `product_id` | Category (Portuguese), size/weight |
-| `olist_sellers_dataset` | 3,095 | `seller_id` | Seller city/state |
-| `product_category_name_translation` | 71 | `product_category_name` | Portuguese → English |
-| `olist_geolocation_dataset.csv.gz` | 1.0 M | zip prefix | Optional, for maps (unzip first) |
+### Customers & payments
+![Customers and payments](screenshots/2_customers_payments.png)
 
----
+### Delivery & satisfaction
+![Delivery and satisfaction](screenshots/3_delivery_satisfaction.png)
 
-## 3. Data cleaning (Power Query)
+### Sellers
+![Sellers](screenshots/4_sellers.png)
 
-| # | Step | Detail |
+### Category details (drill-through)
+![Category details](screenshots/5_category_details.png)
+
+**Interactivity**
+- Date, State, Category and Payment type slicers, synced across the four main pages
+- Right-click a category or seller bar to drill through to its details page
+- Hover over a state on the delivery charts for a summary
+- "Late delivery story" button on the delivery page, which opens a bookmark
+
+State maps are drawn as bubble charts from built-in coordinates, so they work offline and need no map service.
+
+## 3. Dataset
+
+The CSV files are in [Ecommerce_Business_SQL/data](https://github.com/SwastikaGhosal2040/Ecommerce_Business_SQL/tree/main/data).
+
+| Table | Rows | Role |
 |---|---|---|
-| 1 | Types | All `*_timestamp` / `*_date` → Date/Time; `price`, `freight_value`, `payment_value` → Fixed Decimal |
-| 2 | English categories | Merge `products` with `translation` (Left Outer) → `category_en`; replace nulls with **"unknown"** (610 products have no category) |
-| 3 | Fix misspelt columns | Rename `product_name_lenght` → `product_name_length` (and the description column) |
-| 4 | Delivery columns (orders) | `Delivery Days = Duration.Days(delivered − purchase)`; `Late Flag = delivered date > estimated date`; `Is Delivered = status = "delivered"` |
-| 5 | Keep all 8 statuses | Needed for cancellation rate. Delivery measures use delivered orders only (3% of orders have no delivery date) |
-| 6 | Reviews: one per order | Group by `order_id` → average `review_score` (a few orders have 2–3 reviews) |
-| 7 | Payments: order level | Group by `order_id` → total `payment_value`, max `installments`, first `payment_type`. Avoids 1:many fan-out |
-| 8 | Geolocation (optional) | Remove the **261,831 duplicate rows**; group by zip prefix → average lat/lng |
-| 9 | Calendar table | DAX: `Calendar = CALENDAR(DATE(2016,9,1), DATE(2018,10,31))` + Year, Month, MonthName, YearMonth |
-| 10 | Trim edge months | Sep–Dec 2016 and Sep–Oct 2018 have only a handful of orders; set a report-level filter of **Jan 2017 – Aug 2018** for trends |
+| `olist_orders_dataset` | 99,441 | Order status and dates |
+| `olist_order_items_dataset` | 112,650 | Main fact table: price, freight, product, seller |
+| `olist_order_payments_dataset` | 103,886 | Payment type, installments, value |
+| `olist_order_reviews_dataset` | 99,224 | Review score, 1 to 5 |
+| `olist_customers_dataset` | 99,441 | City and state; `customer_unique_id` is the real person |
+| `olist_products_dataset` | 32,951 | Category in Portuguese |
+| `olist_sellers_dataset` | 3,095 | Seller city and state |
+| `product_category_name_translation` | 71 | Portuguese to English category names |
 
-**Model.** Star schema. `order_items` (fact) → `products`, `sellers`, `orders` (M:1); `orders` → `customers`, `Calendar`; the order-level payment and review tables → `orders` (1:1).
+## 4. Data cleaning (Power Query)
 
----
-
-## 4. Analysis (EDA in Power BI)
-
-**DAX measures**
-```DAX
-Revenue           = SUM(order_items[price])
-Freight           = SUM(order_items[freight_value])
-Orders            = DISTINCTCOUNT(orders[order_id])
-AOV               = DIVIDE([Revenue], [Orders])
-Customers         = DISTINCTCOUNT(customers[customer_unique_id])
-Repeat Customers  = COUNTROWS(FILTER(VALUES(customers[customer_unique_id]), CALCULATE([Orders]) > 1))
-Repeat Rate       = DIVIDE([Repeat Customers], [Customers])
-Avg Delivery Days = CALCULATE(AVERAGE(orders[Delivery Days]), orders[Is Delivered] = TRUE())
-Late %            = DIVIDE(CALCULATE([Orders], orders[Late Flag] = TRUE()), CALCULATE([Orders], orders[Is Delivered] = TRUE()))
-Avg Review        = AVERAGE(reviews_order[review_score])
-Cancel %          = DIVIDE(CALCULATE([Orders], orders[order_status] IN {"canceled","unavailable"}), [Orders])
-Revenue PM        = CALCULATE([Revenue], DATEADD('Calendar'[Date], -1, MONTH))
-Revenue MoM %     = DIVIDE([Revenue] - [Revenue PM], [Revenue PM])
-```
-
-| Page | Visuals |
+| Step | Detail |
 |---|---|
-| **1. Sales overview** | KPI cards (Revenue, Orders, AOV, Customers); monthly revenue + orders combo chart; top-10 categories bar; revenue by state (filled map) |
-| **2. Customers & payments** | Payment-type donut; installments histogram; new vs repeat customers; top cities table |
-| **3. Delivery & satisfaction** | Avg delivery days and Late % by state (map + bar); **review score: late vs on-time** (clustered bar); review-score distribution |
-| **4. Sellers** | Top sellers by revenue; seller count by state; revenue vs average review scatter; Pareto line of seller revenue |
+| Types | Dates and prices are read with a fixed locale, so they load the same on any PC |
+| English categories | Joined to the translation table. 610 products without a category become "unknown". Two categories missing from the table are named by hand |
+| Misspelt columns | `product_name_lenght` and `product_description_lenght` renamed |
+| Delivery columns | Delivery Days, Late Flag (delivered after the estimated date), Is Delivered, Delivery Status |
+| Reviews | One row per order, average score |
+| Payments | One row per order: total value, highest installments, first payment type. This avoids double counting |
+| Keys | Long text IDs replaced by whole-number keys to keep the file small. `orders[person_key]` stands for `customer_unique_id` |
 
-**Interactivity:** slicers (Date range, State, Category, Payment type), drill-through to Category and Seller pages, tooltips, and a "Late delivery story" bookmark.
+**Model:** star schema. `order_items` links to `products`, `sellers` and `orders`. `orders` links to `customers` and `Calendar`. `payments_order` and `reviews_order` link one-to-one to `orders`.
 
----
+Cards show the full data. Trend charts use January 2017 to August 2018, because the first and last months are incomplete.
 
-## 5. Testing
+## 5. Findings
 
-**A. Report validation**
+1. **Size:** R$13.59 M revenue plus R$2.25 M freight from 99,441 orders. AOV is R$136.68 over all orders, or R$137.75 over the orders that contain items.
+2. **Growth:** January to August revenue grew 2.4 times from 2017 to 2018. November 2017 was the top month, with 7,544 orders.
+3. **Top categories:** health and beauty (R$1.26 M), watches and gifts (R$1.21 M), bed, bath and table (R$1.04 M).
+4. **Geography:** São Paulo brings in 38% of revenue. With Rio de Janeiro and Minas Gerais it is 63%.
+5. **Payments:** 77% of orders are paid by credit card, in 3.5 installments on average. Boleto covers 20%.
+6. **Repeat customers:** only 3.1% ordered more than once.
+7. **Delivery:** 12.1 days on average, and 6.8% arrive late. São Paulo waits 8 days, the far north 26 to 29.
+8. **Late orders and reviews:** 62% of late orders get 1-2 stars, against 9% of on-time ones.
+9. **Sellers:** the top 10% earn 67.5% of revenue.
 
-| Test | Pass condition |
-|---|---|
-| Revenue card = `SUM(price)` in Power Query | **13.59 M** BRL |
-| Orders card = distinct `order_id` in orders | **99,441** |
-| No fan-out: Revenue is unchanged when a Payment slicer is added to the page | Totals stay consistent |
-| Category totals add up to the grand total (including "unknown") | Equal |
-| Late % only counts delivered orders | Denominator = 96,470 delivered orders with dates |
-| Spot-check 3 orders end to end (items, payment, review) against the raw CSV | Match |
+## 6. Recommendations
 
-**B. Analytical tests** (Python or Excel ToolPak alongside the report)
+1. Fix late deliveries first, starting with the worst states
+2. Bring customers back with a second-order offer
+3. Prepare stock, carriers and support for Black Friday
+4. Grow beyond São Paulo
+5. Protect the top sellers
 
-| Hypothesis | Result |
-|---|---|
-| H₀: review score is the same for late and on-time deliveries | **2.27 vs 4.29**, Welch t-test p ≈ 0. **Reject H₀** |
-| H₀: delivery time is the same across states | SP 8.3 days vs RR 29 days. Large differences (ANOVA) |
+Details are in [Business_Recommendations.md](Business_Recommendations.md).
 
----
+## 7. Refreshing the data
 
-## 6. Observations (from this data)
+The report opens with its data already loaded. To refresh it:
 
-1. **Size:** **R$13.6 M revenue** (+R$2.25 M freight) from 99,441 orders; **AOV R$138**, median R$87 (a few big orders pull the mean up).
-2. **Strong growth:** monthly orders grew from 800 (Jan 2017) to about 6,500–7,200 a month in 2018. Jan–Aug revenue rose **2.4× from 2017 to 2018**. **Black Friday (Nov 2017) was the top month** with 7,544 orders.
-3. **Top categories:** health & beauty (R$1.26 M), watches & gifts (R$1.21 M), bed-bath-table (R$1.04 M), sports & leisure (R$0.99 M), computer accessories (R$0.91 M).
-4. **Geography is concentrated:** São Paulo alone is **38%** of revenue; SP + RJ + MG = **63%**.
-5. **Payments:** credit card **74%** of payment records (average 3.5 installments), boleto 19%, voucher 5.6%.
-6. **Almost no repeat customers:** only **3.1%** of real customers ordered more than once.
-7. **Delivery:** average 12.1 days (median 10); **6.8% arrive late**. SP gets orders in 8 days; the northern states (AM, AP, RR) wait 26–29 days.
-8. **Late deliveries hurt reviews:** average review **2.27 for late vs 4.29 for on-time**; **62% of late orders get 1–2 stars** vs 9% of on-time ones.
-9. **Seller concentration:** the **top 10% of sellers earn 67.5%** of revenue. Cancellations are low (1.2%).
+1. Download the CSV files from the link in section 3 into one folder.
+2. In Power BI Desktop, choose **Transform data > Edit parameters**.
+3. Set `DataFolder` to that folder, ending with a backslash.
+4. Select **Refresh**.
 
-## 7. Recommendations
+## License
 
-1. **Fix late deliveries first.** It's the biggest lever on satisfaction. Pad delivery estimates for the northern and north-eastern states, and penalise or reward sellers on on-time dispatch.
-2. **Build retention:** with 3% repeat customers, launch post-purchase email, loyalty points and a second-order coupon. Even reaching 6% repeat would add significant revenue.
-3. **Plan for Black Friday:** stock, logistics capacity and support staffing for November.
-4. **Grow outside SP:** targeted marketing and regional warehouses in RJ, MG and the South to cut delivery days and diversify revenue.
-5. **Protect key sellers:** a seller-success programme for the top 10% (who make 2/3 of revenue), plus quality monitoring for low-review sellers.
-6. **Promote installments** on high-ticket categories (watches, computers), since card buyers already use about 3.5 installments.
-
-## 8. Deliverables
-
-`Ecommerce_Dashboard.pbix` (4 pages), screenshots in the README, and 5 business recommendations.
+Code is under the [MIT License](LICENSE). The Olist data has its own license, CC BY-NC-SA 4.0.
