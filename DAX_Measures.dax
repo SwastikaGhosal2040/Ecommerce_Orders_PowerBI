@@ -1,0 +1,166 @@
+// Ecommerce_Dashboard.pbix : DAX used in the report
+// Generated from the model, so it matches the .pbix exactly.
+
+// ===== Calculated table =====
+Calendar =
+ADDCOLUMNS(
+    CALENDAR(DATE(2016, 9, 1), DATE(2018, 10, 31)),
+    "Year", YEAR([Date]),
+    "Month", MONTH([Date]),
+    "MonthName", FORMAT([Date], "mmm", "en-US"),
+    "YearMonth", FORMAT([Date], "yyyy-mm", "en-US"),
+    "Trend Window", IF([Date] >= DATE(2017, 1, 1) && [Date] <= DATE(2018, 8, 31), "Jan 2017 - Aug 2018", "Edge months")
+)
+
+// ===== Calculated columns =====
+orders[Customer Type] = IF(CALCULATE(COUNTROWS(orders), ALLEXCEPT(orders, orders[person_key])) > 1, "Repeat", "One-time")
+sellers[Seller Revenue] = CALCULATE(SUM(order_items[price]))
+sellers[Seller Orders] = CALCULATE(DISTINCTCOUNT(order_items[order_key]))
+sellers[Seller Rank] = RANKX(sellers, sellers[Seller Revenue], , DESC)
+sellers[Seller Percentile] = ROUNDUP(DIVIDE(sellers[Seller Rank], COUNTROWS(sellers)) * 100, 0)
+sellers[Seller Size] = IF(sellers[Seller Orders] >= 10, "10+ orders", "Under 10 orders")
+
+// ===== Measures: Sales =====
+// Item revenue in BRL, excluding freight.  Format: "R$" #,0
+Revenue = SUM(order_items[price])
+
+// Freight charged to customers.  Format: "R$" #,0
+Freight = SUM(order_items[freight_value])
+
+// Distinct orders. Follows Category and Seller filters as well as date, state and payment.  Format: #,0
+Orders =
+IF(
+    ISCROSSFILTERED(products[product_key]) || ISCROSSFILTERED(sellers[seller_key]),
+    DISTINCTCOUNT(order_items[order_key]),
+    DISTINCTCOUNT(orders[order_id])
+)
+
+// Average order value: revenue divided by all orders.  Format: "R$" #,0.00
+AOV = DIVIDE([Revenue], [Orders])
+
+// Revenue in the previous month.  Format: "R$" #,0
+Revenue PM = CALCULATE([Revenue], DATEADD('Calendar'[Date], -1, MONTH))
+
+// Month-on-month revenue growth.  Format: 0.0%
+Revenue MoM % = DIVIDE([Revenue] - [Revenue PM], [Revenue PM])
+
+// Share of orders canceled or unavailable.  Format: 0.0%
+Cancel % = IF([Orders] > 0, DIVIDE(CALCULATE([Orders], orders[order_status] IN {"canceled", "unavailable"}) + 0, [Orders]))
+
+
+// ===== Measures: Customers =====
+// Real customers (customer_unique_id) who ordered in the selection.  Format: #,0
+Customers =
+IF(
+    ISCROSSFILTERED(products[product_key]) || ISCROSSFILTERED(sellers[seller_key]),
+    COUNTROWS(SUMMARIZE(order_items, orders[person_key])),
+    DISTINCTCOUNT(orders[person_key])
+)
+
+// Customers with more than one order in the selection.  Format: #,0
+Repeat Customers = COUNTROWS(FILTER(VALUES(orders[person_key]), [Orders] > 1))
+
+// Repeat customers divided by customers.  Format: 0.0%
+Repeat Rate = DIVIDE([Repeat Customers], [Customers])
+
+
+// ===== Measures: Payments =====
+// Total paid, including freight.  Format: "R$" #,0
+Payment Value =
+IF(
+    ISCROSSFILTERED(products[product_key]) || ISCROSSFILTERED(sellers[seller_key]),
+    SUMX(SUMMARIZE(order_items, order_items[order_key], payments_order[payment_value]), payments_order[payment_value]),
+    SUM(payments_order[payment_value])
+)
+
+// Average installments on orders paid by credit card.  Format: 0.0
+Avg Card Installments =
+CALCULATE(
+    IF(
+        ISCROSSFILTERED(products[product_key]) || ISCROSSFILTERED(sellers[seller_key]),
+        AVERAGEX(SUMMARIZE(order_items, order_items[order_key], payments_order[installments]), payments_order[installments]),
+        AVERAGE(payments_order[installments])
+    ),
+    KEEPFILTERS(payments_order[payment_type] = "Credit card")
+)
+
+
+// ===== Measures: Delivery =====
+// Delivered orders that have a delivery date.  Format: #,0
+Delivered Orders = CALCULATE([Orders], orders[Delivery Status] IN {"Late", "On time"})
+
+// Delivered after the estimated date.  Format: #,0
+Late Orders = CALCULATE([Orders], orders[Delivery Status] = "Late")
+
+// Late orders divided by delivered orders.  Format: 0.0%
+Late % = IF([Delivered Orders] > 0, DIVIDE([Late Orders] + 0, [Delivered Orders]))
+
+// Average days from purchase to delivery.  Format: 0.0
+Avg Delivery Days =
+CALCULATE(
+    IF(
+        ISCROSSFILTERED(products[product_key]) || ISCROSSFILTERED(sellers[seller_key]),
+        AVERAGEX(SUMMARIZE(order_items, order_items[order_key], orders[Delivery Days]), orders[Delivery Days]),
+        AVERAGE(orders[Delivery Days])
+    ),
+    KEEPFILTERS(orders[Delivery Status] IN {"Late", "On time"})
+)
+
+
+// ===== Measures: Reviews =====
+// Average review score, 1 to 5.  Format: 0.00
+Avg Review =
+IF(
+    ISCROSSFILTERED(products[product_key]) || ISCROSSFILTERED(sellers[seller_key]),
+    AVERAGEX(SUMMARIZE(order_items, order_items[order_key], reviews_order[review_score]), reviews_order[review_score]),
+    AVERAGE(reviews_order[review_score])
+)
+
+// Average review of late orders.  Format: 0.00
+Avg Review Late = CALCULATE([Avg Review], orders[Delivery Status] = "Late")
+
+// Average review of on-time orders.  Format: 0.00
+Avg Review On Time = CALCULATE([Avg Review], orders[Delivery Status] = "On time")
+
+// Share of reviewed orders scoring 2 or lower.  Format: 0.0%
+Low Review % = DIVIDE(CALCULATE([Orders], reviews_order[review_score] <= 2, NOT ISBLANK(reviews_order[review_score])), CALCULATE([Orders], NOT ISBLANK(reviews_order[review_score])))
+
+
+// ===== Measures: Sellers =====
+// Sellers with at least one item sold.  Format: #,0
+Active Sellers = DISTINCTCOUNT(order_items[seller_key])
+
+// Average revenue per active seller.  Format: "R$" #,0
+Revenue per Seller = DIVIDE([Revenue], [Active Sellers])
+
+// Pareto line: share of revenue earned by the top X% of sellers.  Format: 0.0%
+Cumulative Revenue % =
+VAR p = MAX(sellers[Seller Percentile])
+RETURN
+    DIVIDE(
+        CALCULATE([Revenue], REMOVEFILTERS(sellers[Seller Percentile]), sellers[Seller Percentile] <= p),
+        CALCULATE([Revenue], REMOVEFILTERS(sellers[Seller Percentile]))
+    )
+
+// Share of revenue earned by the top 10% of sellers by revenue.  Format: 0.0%
+Top 10% Seller Share = DIVIDE(CALCULATE([Revenue], sellers[Seller Percentile] <= 10), [Revenue])
+
+
+// ===== Measures: Labels =====
+// Heading for the Category details page.
+Selected Category = SELECTEDVALUE(products[Category], "All categories")
+
+// Heading for the Seller details page.
+Selected Seller = IF(HASONEVALUE(sellers[seller_id]), VALUES(sellers[Seller]) & " (" & VALUES(sellers[Seller City]) & ", " & VALUES(sellers[Seller State]) & ")", "All sellers")
+
+// Heading for the state tooltip.
+Selected State = SELECTEDVALUE(customers[State Name], "All states")
+
+
+// ===== Measures: Map =====
+// State centre latitude.  Format: 0.0
+Map Latitude = AVERAGE(customers[lat])
+
+// State centre longitude.  Format: 0.0
+Map Longitude = AVERAGE(customers[lng])
+
