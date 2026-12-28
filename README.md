@@ -60,7 +60,7 @@ State maps are drawn as bubble charts from built-in coordinates, so they work of
 
 ## 3. Dataset
 
-The CSV files are in [Ecommerce_Business_SQL/data](https://github.com/SwastikaGhosal2040/Ecommerce_Business_SQL/tree/main/data).
+Download the CSV files from the [Olist dataset on Kaggle](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce). The report uses these eight files:
 
 | Table | Rows | Role |
 |---|---|---|
